@@ -11,8 +11,11 @@ WORKDIR /app
 ENV NODE_ENV=production \
     PORT=3000
 
-# Create dedicated non-root user and group
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+# Patch OS packages, strip unused package managers from runtime, and create non-root user
+RUN apk upgrade --no-cache && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* && \
+    addgroup -S appgroup && adduser -S appuser -G appgroup
 
 COPY --from=deps --chown=appuser:appgroup /app/node_modules ./node_modules
 COPY --chown=appuser:appgroup package.json ./

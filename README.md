@@ -154,3 +154,4 @@ Assuming light-to-moderate launch traffic (~1M requests/month, 1 GB DynamoDB sto
 ## AI Tools Used
 
 I used Gemini (Antigravity) as a coding assistant to speed up scaffolding the Express routes, Terraform module boilerplate, and Markdown formatting. All application logic, IAM/network boundaries, workflows, and Terraform configs were reviewed and validated locally (`npm run lint`, `npm test`, `terraform fmt`, `terraform validate`).
+
