@@ -1,0 +1,12 @@
+environment                 = "production"
+aws_region                  = "us-east-1"
+vpc_cidr                    = "10.20.0.0/16"
+single_nat_gateway          = false
+desired_count               = 2
+task_cpu                    = 512
+task_memory                 = 1024
+deletion_protection_enabled = true
+five_xx_threshold           = 3
+github_repository           = "talhakhan119/kopo-payments-devops"
+state_bucket_name           = "kopo-payments-tfstate-REPLACE-ACCOUNT-ID"
+create_oidc_provider        = false

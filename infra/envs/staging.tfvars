@@ -1,0 +1,12 @@
+environment                 = "staging"
+aws_region                  = "us-east-1"
+vpc_cidr                    = "10.10.0.0/16"
+single_nat_gateway          = true
+desired_count               = 1
+task_cpu                    = 256
+task_memory                 = 512
+deletion_protection_enabled = true
+five_xx_threshold           = 5
+github_repository           = "talhakhan119/kopo-payments-devops"
+state_bucket_name           = "kopo-payments-tfstate-REPLACE-ACCOUNT-ID"
+create_oidc_provider        = true
