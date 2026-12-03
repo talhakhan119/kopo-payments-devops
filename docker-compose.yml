@@ -1,0 +1,35 @@
+services:
+  localstack:
+    image: localstack/localstack:4.0
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=dynamodb,secretsmanager,sns,cloudwatch
+      - DEFAULT_REGION=us-east-1
+      - AWS_DEFAULT_REGION=us-east-1
+    volumes:
+      - ./scripts/localstack-init.sh:/etc/localstack/init/ready.d/init-aws.sh:ro
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:4566/_localstack/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  payments-api:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    depends_on:
+      localstack:
+        condition: service_healthy
+    environment:
+      - NODE_ENV=staging
+      - PORT=3000
+      - AWS_REGION=us-east-1
+      - PAYMENTS_TABLE_NAME=kopo-payments-staging
+      - DYNAMODB_ENDPOINT=http://localstack:4566
+      - APP_SECRET=local-dev-secret-not-for-prod
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
