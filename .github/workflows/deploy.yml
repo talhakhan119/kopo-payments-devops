@@ -1,0 +1,152 @@
+name: Build & Deploy
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-payments-api
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build-and-push:
+    name: Build Once & Push Immutable Image
+    runs-on: ubuntu-latest
+    if: ${{ vars.AWS_DEPLOY_ROLE_ARN_STAGING != '' && vars.ECR_REPOSITORY != '' }}
+    outputs:
+      image_digest: ${{ steps.push.outputs.image_digest }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Lint and test before build
+        working-directory: app
+        run: |
+          npm ci
+          npm run lint
+          npm test
+
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN_STAGING }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, scan, tag by commit SHA, and push to ECR
+        id: push
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          IMAGE_URI="${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+          docker build -t "${IMAGE_URI}" ./app
+          docker push "${IMAGE_URI}"
+
+          DIGEST=$(aws ecr describe-images \
+            --repository-name "${ECR_REPOSITORY}" \
+            --image-ids "imageTag=${IMAGE_TAG}" \
+            --query 'imageDetails[0].imageDigest' \
+            --output text)
+
+          echo "image_digest=${ECR_REGISTRY}/${ECR_REPOSITORY}@${DIGEST}" >> "$GITHUB_OUTPUT"
+
+  deploy-staging:
+    name: Deploy to Staging & Smoke Test
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: staging
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via GitHub OIDC (staging deploy role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN_STAGING }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+
+      - name: Terraform Init & Apply (staging)
+        run: |
+          terraform init -backend-config=envs/staging.backend.hcl
+          terraform apply -auto-approve \
+            -var-file=envs/staging.tfvars \
+            -var="image_uri=${{ needs.build-and-push.outputs.image_digest }}"
+
+      - name: Wait for ECS service stability (staging)
+        run: |
+          CLUSTER=$(terraform output -raw ecs_cluster_name)
+          SERVICE=$(terraform output -raw ecs_service_name)
+          aws ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICE"
+
+      - name: Run smoke test against staging
+        working-directory: .
+        run: |
+          ALB_URL=$(terraform -chdir=infra output -raw alb_https_url)
+          chmod +x scripts/smoke-test.sh
+          ./scripts/smoke-test.sh "$ALB_URL"
+
+  deploy-production:
+    name: Deploy Same Digest to Production (Manual Approval)
+    needs: [build-and-push, deploy-staging]
+    runs-on: ubuntu-latest
+    # Configure "production" environment in GitHub Settings -> Environments with Required Reviewers
+    environment: production
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via GitHub OIDC (production deploy role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN_PRODUCTION }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+
+      - name: Terraform Init & Apply (production — exact same image digest)
+        run: |
+          terraform init -backend-config=envs/production.backend.hcl
+          terraform apply -auto-approve \
+            -var-file=envs/production.tfvars \
+            -var="image_uri=${{ needs.build-and-push.outputs.image_digest }}"
+
+      - name: Wait for ECS service stability (production)
+        run: |
+          CLUSTER=$(terraform output -raw ecs_cluster_name)
+          SERVICE=$(terraform output -raw ecs_service_name)
+          aws ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICE"
+
+      - name: Verify production health endpoint
+        run: |
+          ALB_URL=$(terraform output -raw alb_https_url)
+          curl -sfk --retry 5 --retry-delay 5 "${ALB_URL}/health"
