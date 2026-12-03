@@ -88,6 +88,7 @@ jobs:
   terraform-plan:
     name: Terraform Plan (${{ matrix.env }})
     needs: terraform-validate
+    if: vars.AWS_PLAN_ROLE_ARN_STAGING != ''
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -97,7 +98,6 @@ jobs:
             role_var: AWS_PLAN_ROLE_ARN_STAGING
           - env: production
             role_var: AWS_PLAN_ROLE_ARN_PRODUCTION
-    if: ${{ vars[matrix.role_var] != '' }}
     defaults:
       run:
         working-directory: infra
